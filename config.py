@@ -1,4 +1,5 @@
 import os
+import logging
 
 class Config:
     PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -8,9 +9,12 @@ class Config:
     PROCESSED_DATA_DIR = os.path.join(DATA_DIR, 'processed')
     MODELS_DIR = os.path.join(PROJECT_ROOT, 'models')
     OUTPUT_DIR = os.path.join(PROJECT_ROOT, 'output')
+    LOGS_DIR = os.path.join(PROJECT_ROOT, 'logs')
     
     IMAGE_SIZE = (32, 32)
     NUM_CHANNELS = 3
+    
+    VALID_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.bmp', '.ppm', '.tiff', '.tif'}
     
     TRAIN_RATIO = 0.7
     VAL_RATIO = 0.15
@@ -38,9 +42,38 @@ class Config:
         'horizontal_flip': False
     }
     
+    LOG_LEVEL = logging.INFO
+    LOG_CONSOLE_OUTPUT = True
+    LOG_FILE_ENABLED = True
+    
     @classmethod
     def create_dirs(cls):
-        for dir_path in [cls.DATA_DIR, cls.RAW_DATA_DIR, cls.PROCESSED_DATA_DIR, 
-                        cls.MODELS_DIR, cls.OUTPUT_DIR]:
-            if not os.path.exists(dir_path):
+        dirs_to_create = [
+            cls.DATA_DIR, 
+            cls.RAW_DATA_DIR, 
+            cls.PROCESSED_DATA_DIR, 
+            cls.MODELS_DIR, 
+            cls.OUTPUT_DIR,
+            cls.LOGS_DIR
+        ]
+        
+        for dir_path in dirs_to_create:
+            try:
+                if not os.path.exists(dir_path):
+                    os.makedirs(dir_path)
+            except Exception as e:
+                print(f"Warning: Could not create directory {dir_path}: {e}")
+    
+    @classmethod
+    def ensure_output_dir(cls, filepath):
+        try:
+            dir_path = os.path.dirname(filepath)
+            if dir_path and not os.path.exists(dir_path):
                 os.makedirs(dir_path)
+        except Exception as e:
+            print(f"Warning: Could not create output directory: {e}")
+    
+    @classmethod
+    def is_valid_image_file(cls, filename):
+        ext = os.path.splitext(filename.lower())[1]
+        return ext in cls.VALID_IMAGE_EXTENSIONS
