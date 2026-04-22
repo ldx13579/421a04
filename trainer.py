@@ -1,9 +1,24 @@
 import numpy as np
 import time
 import os
+import threading
+from queue import Queue
 from config import Config
 from neural_network import NeuralNetwork
 from logger import LoggerMixin
+
+class TrainingMetrics:
+    def __init__(self):
+        self.epoch = 0
+        self.total_epochs = 0
+        self.train_loss = 0.0
+        self.train_accuracy = 0.0
+        self.val_loss = None
+        self.val_accuracy = None
+        self.is_running = False
+        self.is_stopped = False
+        self.is_completed = False
+        self.message = ""
 
 class Trainer(LoggerMixin):
     def __init__(self, model, config=None):
@@ -23,7 +38,12 @@ class Trainer(LoggerMixin):
             self.best_val_loss = float('inf')
             self.patience = 10
             self.patience_counter = 0
+            
+            self._stop_event = threading.Event()
             self._is_training = False
+            self._metrics = TrainingMetrics()
+            self._progress_callback = None
+            self._metrics_callback = None
             
             self.logger.info(f"Trainer initialized with learning_rate={self.learning_rate}, epochs={self.epochs}, batch_size={self.batch_size}")
             
@@ -31,12 +51,69 @@ class Trainer(LoggerMixin):
             self.logger.error(f"Failed to initialize Trainer: {e}")
             raise
     
+    def set_progress_callback(self, callback):
+        self._progress_callback = callback
+        self.logger.debug("Progress callback set")
+    
+    def set_metrics_callback(self, callback):
+        self._metrics_callback = callback
+        self.logger.debug("Metrics callback set")
+    
+    def _notify_progress(self, current, total, message=""):
+        try:
+            self._metrics.epoch = current
+            self._metrics.total_epochs = total
+            self._metrics.message = message
+            
+            if self._progress_callback:
+                try:
+                    self._progress_callback(current, total, message)
+                except Exception as e:
+                    self.logger.warning(f"Progress callback error: {e}")
+                    
+            if self._metrics_callback:
+                try:
+                    self._metrics_callback(self._metrics)
+                except Exception as e:
+                    self.logger.warning(f"Metrics callback error: {e}")
+                    
+        except Exception as e:
+            self.logger.error(f"Error in _notify_progress: {e}")
+    
+    def _notify_metrics_update(self):
+        try:
+            if self._metrics_callback:
+                try:
+                    self._metrics_callback(self._metrics)
+                except Exception as e:
+                    self.logger.warning(f"Metrics update callback error: {e}")
+        except Exception as e:
+            self.logger.error(f"Error in _notify_metrics_update: {e}")
+    
+    def request_stop(self):
+        self._stop_event.set()
+        self._metrics.is_stopped = True
+        self.logger.info("Training stop requested")
+    
+    def is_stopped(self):
+        return self._stop_event.is_set()
+    
+    def is_training(self):
+        return self._is_training
+    
+    def get_metrics(self):
+        return self._metrics
+    
     def train(self, X_train, y_train, X_val=None, y_val=None, 
               learning_rate=None, epochs=None, batch_size=None,
               verbose=True, save_best=True, early_stopping=True):
         
         try:
             self._is_training = True
+            self._metrics.is_running = True
+            self._metrics.is_stopped = False
+            self._metrics.is_completed = False
+            self._stop_event.clear()
             
             if learning_rate is None:
                 learning_rate = self.learning_rate
@@ -47,10 +124,12 @@ class Trainer(LoggerMixin):
             
             if X_train is None or y_train is None:
                 self.logger.error("Training data cannot be None")
+                self._metrics.is_running = False
                 return None
             
             if len(X_train) != len(y_train):
                 self.logger.error(f"Training data and labels length mismatch: {len(X_train)} vs {len(y_train)}")
+                self._metrics.is_running = False
                 return None
             
             try:
@@ -60,6 +139,7 @@ class Trainer(LoggerMixin):
                         X_val = X_val.reshape(X_val.shape[0], -1)
             except Exception as e:
                 self.logger.error(f"Error reshaping input data: {e}")
+                self._metrics.is_running = False
                 return None
             
             n_samples = X_train.shape[0]
@@ -67,7 +147,10 @@ class Trainer(LoggerMixin):
             
             if n_batches <= 0:
                 self.logger.error("Invalid batch size resulting in zero batches")
+                self._metrics.is_running = False
                 return None
+            
+            self._metrics.total_epochs = epochs
             
             if verbose:
                 self.logger.info(f"Starting training...")
@@ -79,13 +162,18 @@ class Trainer(LoggerMixin):
                 self.logger.info(f"Learning rate: {learning_rate}")
                 self.logger.info("-" * 50)
             
+            self._notify_progress(0, epochs, "初始化训练...")
+            
             start_time = time.time()
             
             for epoch in range(epochs):
-                if not self._is_training:
-                    self.logger.info("Training stopped by user")
+                if self._stop_event.is_set():
+                    self.logger.info("Training stopped by user request")
+                    self._metrics.message = "训练已停止"
+                    self._notify_progress(epoch + 1, epochs, "训练已停止")
                     break
                 
+                self._metrics.epoch = epoch + 1
                 epoch_start_time = time.time()
                 
                 try:
@@ -101,7 +189,7 @@ class Trainer(LoggerMixin):
                 train_targets = []
                 
                 for batch_idx in range(n_batches):
-                    if not self._is_training:
+                    if self._stop_event.is_set():
                         break
                     
                     try:
@@ -166,6 +254,9 @@ class Trainer(LoggerMixin):
                         self.logger.error(f"Error processing batch {batch_idx}: {e}")
                         continue
                 
+                if self._stop_event.is_set():
+                    break
+                
                 if not train_losses:
                     self.logger.warning(f"No valid losses in epoch {epoch + 1}")
                     continue
@@ -184,6 +275,9 @@ class Trainer(LoggerMixin):
                     self.logger.error(f"Error calculating training metrics: {e}")
                     continue
                 
+                self._metrics.train_loss = train_loss
+                self._metrics.train_accuracy = train_accuracy
+                
                 try:
                     self.model.training_history['train_loss'].append(train_loss)
                     self.model.training_history['train_accuracy'].append(train_accuracy)
@@ -193,7 +287,7 @@ class Trainer(LoggerMixin):
                 val_loss = None
                 val_accuracy = None
                 
-                if X_val is not None and y_val is not None:
+                if X_val is not None and y_val is not None and not self._stop_event.is_set():
                     try:
                         val_activations, _ = self.model.forward(X_val, training=False)
                         
@@ -213,6 +307,9 @@ class Trainer(LoggerMixin):
                                         self.logger.warning(f"Validation regularization failed: {e}")
                                 
                                 val_accuracy = self.model.calculate_accuracy(val_activations[-1], y_val)
+                                
+                                self._metrics.val_loss = val_loss
+                                self._metrics.val_accuracy = val_accuracy
                                 
                                 try:
                                     self.model.training_history['val_loss'].append(val_loss)
@@ -235,6 +332,7 @@ class Trainer(LoggerMixin):
                                     if self.patience_counter >= self.patience:
                                         if verbose:
                                             self.logger.info(f"\nEarly stopping at epoch {epoch + 1}")
+                                        self._metrics.message = f"早停机制触发，在第 {epoch + 1} 轮停止"
                                         break
                                         
                             except Exception as e:
@@ -248,20 +346,29 @@ class Trainer(LoggerMixin):
                 if verbose:
                     try:
                         if val_loss is not None:
-                            self.logger.info(f"Epoch {epoch + 1}/{epochs} - "
-                                          f"loss: {train_loss:.4f} - accuracy: {train_accuracy:.4f} - "
-                                          f"val_loss: {val_loss:.4f} - val_accuracy: {val_accuracy:.4f} - "
-                                          f"time: {epoch_time:.2f}s")
+                            log_msg = (f"Epoch {epoch + 1}/{epochs} - "
+                                      f"loss: {train_loss:.4f} - accuracy: {train_accuracy:.4f} - "
+                                      f"val_loss: {val_loss:.4f} - val_accuracy: {val_accuracy:.4f} - "
+                                      f"time: {epoch_time:.2f}s")
                         else:
-                            self.logger.info(f"Epoch {epoch + 1}/{epochs} - "
-                                          f"loss: {train_loss:.4f} - accuracy: {train_accuracy:.4f} - "
-                                          f"time: {epoch_time:.2f}s")
+                            log_msg = (f"Epoch {epoch + 1}/{epochs} - "
+                                      f"loss: {train_loss:.4f} - accuracy: {train_accuracy:.4f} - "
+                                      f"time: {epoch_time:.2f}s")
+                        self.logger.info(log_msg)
                     except Exception as e:
                         self.logger.warning(f"Error logging epoch info: {e}")
+                
+                self._notify_progress(epoch + 1, epochs, f"第 {epoch + 1} 轮训练完成")
+                self._notify_metrics_update()
+            
+            if not self._stop_event.is_set():
+                self._metrics.is_completed = True
+                self._metrics.message = "训练完成"
+                self._notify_progress(epochs, epochs, "训练完成")
             
             total_time = time.time() - start_time
             
-            if verbose:
+            if verbose and not self._stop_event.is_set():
                 try:
                     self.logger.info("-" * 50)
                     self.logger.info(f"Training completed in {total_time:.2f} seconds")
@@ -286,16 +393,18 @@ class Trainer(LoggerMixin):
                 self.logger.error(f"Error saving final model: {e}")
             
             self._is_training = False
+            self._metrics.is_running = False
             return self.model.training_history
             
         except Exception as e:
             self.logger.error(f"Training failed: {e}")
             self._is_training = False
+            self._metrics.is_running = False
+            self._metrics.message = f"训练失败: {str(e)}"
             return None
     
     def stop_training(self):
-        self._is_training = False
-        self.logger.info("Training stop requested")
+        self.request_stop()
     
     def evaluate(self, X_test, y_test, batch_size=None):
         try:
