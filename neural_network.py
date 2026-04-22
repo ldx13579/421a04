@@ -419,3 +419,17 @@ class NeuralNetwork(LoggerMixin):
         except Exception as e:
             print(f"Error loading model from {filepath}: {e}")
             return None
+    
+    def get_training_history(self):
+        if not hasattr(self, 'training_history') or self.training_history is None:
+            self.training_history = {
+                'train_loss': [],
+                'train_accuracy': [],
+                'val_loss': [],
+                'val_accuracy': []
+            }
+        return self.training_history
+    
+    def get_history_value(self, key, default=None):
+        history = self.get_training_history()
+        return history.get(key, default if default is not None else [])

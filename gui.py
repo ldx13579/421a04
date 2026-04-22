@@ -183,6 +183,28 @@ class TrafficSignRecognitionApp:
         self._update_status("系统就绪，准备开始...")
         self.logger.info("Application initialized successfully")
     
+    def _get_safe_training_history(self):
+        if self.model is None:
+            return {
+                'train_loss': [],
+                'train_accuracy': [],
+                'val_loss': [],
+                'val_accuracy': []
+            }
+        
+        if hasattr(self.model, 'get_training_history'):
+            return self.model.get_training_history()
+        
+        if hasattr(self.model, 'training_history') and self.model.training_history is not None:
+            return self.model.training_history
+        
+        return {
+            'train_loss': [],
+            'train_accuracy': [],
+            'val_loss': [],
+            'val_accuracy': []
+        }
+    
     def _create_menu(self):
         menubar = tk.Menu(self.root)
         self.root.config(menu=menubar)
@@ -760,12 +782,15 @@ class TrafficSignRecognitionApp:
                 for i, w in enumerate(self.model.weights):
                     info += f"  层 {i}: {w.shape}\n"
                 
-                if self.model.training_history and self.model.training_history.get('train_loss'):
+                history = self._get_safe_training_history()
+                train_loss = history.get('train_loss', [])
+                if train_loss:
                     info += f"\n训练历史:"
-                    info += f"\n  总迭代次数: {len(self.model.training_history['train_loss'])}"
-                    if self.model.training_history['train_loss']:
-                        info += f"\n  最终训练损失: {self.model.training_history['train_loss'][-1]:.6f}"
-                        info += f"\n  最终训练准确率: {self.model.training_history['train_accuracy'][-1]:.4f}"
+                    info += f"\n  总迭代次数: {len(train_loss)}"
+                    info += f"\n  最终训练损失: {train_loss[-1]:.6f}"
+                    train_acc = history.get('train_accuracy', [])
+                    if train_acc:
+                        info += f"\n  最终训练准确率: {train_acc[-1]:.4f}"
             else:
                 info = f"""当前配置的网络结构 (未加载模型):
 
@@ -1210,7 +1235,8 @@ class TrafficSignRecognitionApp:
     
     def _export_training_history(self):
         try:
-            if self.model is None or not self.model.training_history.get('train_loss'):
+            history = self._get_safe_training_history()
+            if not history.get('train_loss'):
                 messagebox.showwarning("警告", "没有训练历史数据")
                 return
             
@@ -1225,7 +1251,7 @@ class TrafficSignRecognitionApp:
             
             if file_path:
                 self.visualizer.draw_training_history(
-                    self.model.training_history,
+                    history,
                     save_path=file_path,
                     show=False
                 )
@@ -1238,11 +1264,14 @@ class TrafficSignRecognitionApp:
     
     def _refresh_visualization(self):
         try:
-            if self.model and self.model.training_history.get('train_loss'):
-                self.train_loss_history = self.model.training_history['train_loss'].copy()
-                self.train_acc_history = self.model.training_history['train_accuracy'].copy()
-                self.val_loss_history = self.model.training_history.get('val_loss', []).copy()
-                self.val_acc_history = self.model.training_history.get('val_accuracy', []).copy()
+            history = self._get_safe_training_history()
+            train_loss = history.get('train_loss', [])
+            
+            if train_loss:
+                self.train_loss_history = train_loss.copy()
+                self.train_acc_history = history.get('train_accuracy', []).copy()
+                self.val_loss_history = history.get('val_loss', []).copy()
+                self.val_acc_history = history.get('val_accuracy', []).copy()
                 self._update_realtime_plots()
                 self._update_status("可视化已刷新")
             else:
@@ -1425,11 +1454,9 @@ class TrafficSignRecognitionApp:
                 messagebox.showerror("错误", f"导出结果时出错: {str(e)}")
     
     def _plot_loss(self):
-        if self.model is None or not self.model.training_history:
-            messagebox.showwarning("警告", "没有训练历史数据")
-            return
+        history = self._get_safe_training_history()
+        train_loss = history.get('train_loss', [])
         
-        train_loss = self.model.training_history.get('train_loss', [])
         if not train_loss:
             messagebox.showwarning("警告", "没有训练历史数据")
             return
@@ -1437,7 +1464,7 @@ class TrafficSignRecognitionApp:
         try:
             self.ax.clear()
             
-            val_loss = self.model.training_history.get('val_loss', [])
+            val_loss = history.get('val_loss', [])
             
             epochs = range(1, len(train_loss) + 1)
             
@@ -1457,11 +1484,9 @@ class TrafficSignRecognitionApp:
             messagebox.showerror("错误", f"绘制损失曲线时出错: {str(e)}")
     
     def _plot_accuracy(self):
-        if self.model is None or not self.model.training_history:
-            messagebox.showwarning("警告", "没有训练历史数据")
-            return
+        history = self._get_safe_training_history()
+        train_acc = history.get('train_accuracy', [])
         
-        train_acc = self.model.training_history.get('train_accuracy', [])
         if not train_acc:
             messagebox.showwarning("警告", "没有训练历史数据")
             return
@@ -1469,7 +1494,7 @@ class TrafficSignRecognitionApp:
         try:
             self.ax.clear()
             
-            val_acc = self.model.training_history.get('val_accuracy', [])
+            val_acc = history.get('val_accuracy', [])
             
             epochs = range(1, len(train_acc) + 1)
             

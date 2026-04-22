@@ -295,14 +295,20 @@ class NetworkVisualizer(LoggerMixin):
             self.draw_network_topology(input_size, hidden_layers, output_size,
                                        save_path=topology_path, show=show)
             
-            if model.training_history and model.training_history.get('train_loss'):
+            history_path = None
+            if hasattr(model, 'get_training_history'):
+                history = model.get_training_history()
+            else:
+                history = getattr(model, 'training_history', None)
+            
+            if history and history.get('train_loss'):
                 history_path = os.path.join(save_dir, 'training_history.png')
-                self.draw_training_history(model.training_history,
+                self.draw_training_history(history,
                                            save_path=history_path, show=show)
             
             return {
                 'topology_path': topology_path,
-                'history_path': history_path if model.training_history else None
+                'history_path': history_path
             }
             
         except Exception as e:
