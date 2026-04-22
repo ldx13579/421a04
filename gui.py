@@ -609,16 +609,32 @@ class TrafficSignRecognitionApp:
     
     def _check_overfitting(self):
         try:
-            if len(self.val_loss_history) >= 5 and len(self.train_loss_history) >= 5:
-                recent_val = self.val_loss_history[-5:]
-                recent_train = self.train_loss_history[-5:]
+            min_epochs = 5
+            if len(self.val_loss_history) >= min_epochs and len(self.train_loss_history) >= min_epochs:
+                recent_val = self.val_loss_history[-min_epochs:]
+                recent_train = self.train_loss_history[-min_epochs:]
                 
-                val_rising = all(recent_val[i] <= recent_val[i + 1] for i in range(len(recent_val) - 1))
-                train_falling = all(recent_train[i] >= recent_train[i + 1] for i in range(len(recent_train) - 1))
+                val_early_avg = sum(recent_val[:3]) / 3
+                val_late_avg = sum(recent_val[-3:]) / 3
+                train_early_avg = sum(recent_train[:3]) / 3
+                train_late_avg = sum(recent_train[-3:]) / 3
                 
-                if val_rising and train_falling:
+                val_trend_up = val_late_avg > val_early_avg * 1.01
+                train_trend_down = train_late_avg < train_early_avg
+                
+                num_val_rising = sum(1 for i in range(len(recent_val) - 1) if recent_val[i + 1] > recent_val[i] * 1.005)
+                num_train_falling = sum(1 for i in range(len(recent_train) - 1) if recent_train[i + 1] < recent_train[i])
+                
+                val_mostly_rising = num_val_rising >= len(recent_val) - 2
+                train_mostly_falling = num_train_falling >= len(recent_train) - 2
+                
+                possible_overfit = (val_trend_up and train_trend_down) or (val_mostly_rising and train_mostly_falling)
+                
+                if possible_overfit:
                     self.overfit_warning_label.config(text="⚠ 警告: 可能出现过拟合!")
-                    self._append_log("⚠ WARNING: Possible overfitting detected!")
+                    if not hasattr(self, '_last_overfit_warning') or self._last_overfit_warning != recent_val[-1]:
+                        self._append_log("⚠ WARNING: Possible overfitting detected - validation loss rising while training loss falling!")
+                        self._last_overfit_warning = recent_val[-1]
                 else:
                     self.overfit_warning_label.config(text="")
             else:
@@ -1409,14 +1425,18 @@ class TrafficSignRecognitionApp:
                 messagebox.showerror("错误", f"导出结果时出错: {str(e)}")
     
     def _plot_loss(self):
-        if self.model is None or not self.model.training_history['train_loss']:
+        if self.model is None or not self.model.training_history:
+            messagebox.showwarning("警告", "没有训练历史数据")
+            return
+        
+        train_loss = self.model.training_history.get('train_loss', [])
+        if not train_loss:
             messagebox.showwarning("警告", "没有训练历史数据")
             return
         
         try:
             self.ax.clear()
             
-            train_loss = self.model.training_history['train_loss']
             val_loss = self.model.training_history.get('val_loss', [])
             
             epochs = range(1, len(train_loss) + 1)
@@ -1437,14 +1457,18 @@ class TrafficSignRecognitionApp:
             messagebox.showerror("错误", f"绘制损失曲线时出错: {str(e)}")
     
     def _plot_accuracy(self):
-        if self.model is None or not self.model.training_history['train_accuracy']:
+        if self.model is None or not self.model.training_history:
+            messagebox.showwarning("警告", "没有训练历史数据")
+            return
+        
+        train_acc = self.model.training_history.get('train_accuracy', [])
+        if not train_acc:
             messagebox.showwarning("警告", "没有训练历史数据")
             return
         
         try:
             self.ax.clear()
             
-            train_acc = self.model.training_history['train_accuracy']
             val_acc = self.model.training_history.get('val_accuracy', [])
             
             epochs = range(1, len(train_acc) + 1)
