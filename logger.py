@@ -9,6 +9,12 @@ ROOT_LOGGER_NAME = 'traffic_sign_recognition'
 _root_logger_initialized = False
 _logger_lock = threading.Lock()
 
+def _has_handler_of_type(logger, handler_type):
+    for handler in logger.handlers:
+        if isinstance(handler, handler_type):
+            return True
+    return False
+
 def setup_logger(name=None, log_level=None, log_file=None, console_output=True):
     global _root_logger_initialized
     
@@ -19,13 +25,13 @@ def setup_logger(name=None, log_level=None, log_file=None, console_output=True):
         root_logger = logging.getLogger(ROOT_LOGGER_NAME)
         root_logger.setLevel(log_level)
         
-        if not _root_logger_initialized and not root_logger.handlers:
+        if not _root_logger_initialized:
             formatter = logging.Formatter(
                 '%(asctime)s - %(name)s - %(levelname)s - %(filename)s:%(lineno)d - %(message)s',
                 datefmt='%Y-%m-%d %H:%M:%S'
             )
             
-            if console_output:
+            if console_output and not _has_handler_of_type(root_logger, logging.StreamHandler):
                 console_handler = logging.StreamHandler(sys.stdout)
                 console_handler.setLevel(log_level)
                 console_handler.setFormatter(formatter)
@@ -48,16 +54,18 @@ def setup_logger(name=None, log_level=None, log_file=None, console_output=True):
                         child_logger = logging.getLogger(f'{ROOT_LOGGER_NAME}.{name}')
                         child_logger.setLevel(log_level)
                         child_logger.propagate = True
+                        child_logger.handlers = []
                         return child_logger
                     return root_logger
             
-            try:
-                file_handler = logging.FileHandler(log_file, encoding='utf-8')
-                file_handler.setLevel(log_level)
-                file_handler.setFormatter(formatter)
-                root_logger.addHandler(file_handler)
-            except Exception as e:
-                print(f"Warning: Could not create log file: {e}")
+            if log_file and not _has_handler_of_type(root_logger, logging.FileHandler):
+                try:
+                    file_handler = logging.FileHandler(log_file, encoding='utf-8')
+                    file_handler.setLevel(log_level)
+                    file_handler.setFormatter(formatter)
+                    root_logger.addHandler(file_handler)
+                except Exception as e:
+                    print(f"Warning: Could not create log file: {e}")
             
             _root_logger_initialized = True
         

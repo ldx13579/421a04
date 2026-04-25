@@ -279,8 +279,9 @@ class Trainer(LoggerMixin):
                 self._metrics.train_accuracy = train_accuracy
                 
                 try:
-                    self.model.training_history['train_loss'].append(train_loss)
-                    self.model.training_history['train_accuracy'].append(train_accuracy)
+                    training_history = self.model.get_training_history()
+                    training_history['train_loss'].append(train_loss)
+                    training_history['train_accuracy'].append(train_accuracy)
                 except Exception as e:
                     self.logger.warning(f"Error updating training history: {e}")
                 
@@ -312,8 +313,9 @@ class Trainer(LoggerMixin):
                                 self._metrics.val_accuracy = val_accuracy
                                 
                                 try:
-                                    self.model.training_history['val_loss'].append(val_loss)
-                                    self.model.training_history['val_accuracy'].append(val_accuracy)
+                                    training_history = self.model.get_training_history()
+                                    training_history['val_loss'].append(val_loss)
+                                    training_history['val_accuracy'].append(val_accuracy)
                                 except Exception as e:
                                     self.logger.warning(f"Error updating validation history: {e}")
                                 
@@ -372,14 +374,17 @@ class Trainer(LoggerMixin):
                 try:
                     self.logger.info("-" * 50)
                     self.logger.info(f"Training completed in {total_time:.2f} seconds")
-                    if 'train_loss' in self.model.training_history and self.model.training_history['train_loss']:
-                        final_train_loss = self.model.training_history['train_loss'][-1]
-                        final_train_acc = self.model.training_history['train_accuracy'][-1]
+                    training_history = self.model.get_training_history()
+                    train_loss_list = self.model.get_history_value('train_loss')
+                    if train_loss_list:
+                        final_train_loss = train_loss_list[-1]
+                        final_train_acc = self.model.get_history_value('train_accuracy')[-1]
                         self.logger.info(f"Final training loss: {final_train_loss:.4f}")
                         self.logger.info(f"Final training accuracy: {final_train_acc:.4f}")
-                        if 'val_loss' in self.model.training_history and self.model.training_history['val_loss']:
-                            final_val_loss = self.model.training_history['val_loss'][-1]
-                            final_val_acc = self.model.training_history['val_accuracy'][-1]
+                        val_loss_list = self.model.get_history_value('val_loss')
+                        if val_loss_list:
+                            final_val_loss = val_loss_list[-1]
+                            final_val_acc = self.model.get_history_value('val_accuracy')[-1]
                             self.logger.info(f"Final validation loss: {final_val_loss:.4f}")
                             self.logger.info(f"Final validation accuracy: {final_val_acc:.4f}")
                 except Exception as e:
@@ -394,7 +399,7 @@ class Trainer(LoggerMixin):
             
             self._is_training = False
             self._metrics.is_running = False
-            return self.model.training_history
+            return self.model.get_training_history()
             
         except Exception as e:
             self.logger.error(f"Training failed: {e}")
